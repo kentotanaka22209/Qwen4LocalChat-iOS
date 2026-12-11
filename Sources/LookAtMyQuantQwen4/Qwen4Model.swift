@@ -499,15 +499,17 @@ public final class Qwen4Model: @unchecked Sendable {
             return nil
         }()
 
+        let localPleReader: Qwen4PLETableReader?
         if needsPLE {
             guard let pleDir = resolvedPLEDir else {
                 throw Qwen4RuntimeError.missingFile("ple_ngram_meta.json / ple_ngram.bin")
             }
             onProgress?(0.15, "Layer-2 100M n-gram テーブルをインデックスマップ中...")
-            self.pleReader = try Qwen4PLETableReader(directory: pleDir, lutsHost: lutsHost, pleRamMB: pleRamMB)
+            localPleReader = try Qwen4PLETableReader(directory: pleDir, lutsHost: lutsHost, pleRamMB: pleRamMB)
         } else {
-            self.pleReader = nil
+            localPleReader = nil
         }
+        self.pleReader = localPleReader
 
         var layerMetas: [Qwen4LayerMeta] = []
         layerMetas.reserveCapacity(cfg.numHiddenLayers)
@@ -520,16 +522,18 @@ public final class Qwen4Model: @unchecked Sendable {
             layerMetas.append(try JSONDecoder().decode(Qwen4LayerMeta.self, from: Data(contentsOf: metaURL)))
         }
 
+        let localColdStore: Qwen4ColdExpertStore?
         if isSplit {
             onProgress?(0.18, "コールドエキスパート Flash I/O ストア (\(coldCacheMB) MB LRU) を初期化中...")
-            self.coldStore = try Qwen4ColdExpertStore(
+            localColdStore = try Qwen4ColdExpertStore(
                 directory: directory,
                 layerMetas: layerMetas,
                 maxCacheBytes: coldCacheMB * 1024 * 1024
             )
         } else {
-            self.coldStore = nil
+            localColdStore = nil
         }
+        self.coldStore = localColdStore
 
         // Load all 40 layers one-by-one inside autoreleasepool, clearing MLX buffer cache between layers to bound peak RAM
         var builtLayers: [Qwen4DecoderLayer] = []
@@ -551,8 +555,8 @@ public final class Qwen4Model: @unchecked Sendable {
                     steering: steering,
                     luts: luts,
                     cfg: cfg,
-                    pleReader: self.pleReader,
-                    coldStore: self.coldStore
+                    pleReader: localPleReader,
+                    coldStore: localColdStore
                 )
                 eval(decodedLayer.allArrays)
                 return decodedLayer
@@ -653,7 +657,6 @@ public final class Qwen4Model: @unchecked Sendable {
         recordHist: Bool = false,
         precomputedEmbeds: MLXArray? = nil
     ) throws -> (logitsOrArgmax: MLXArray?, hidden: MLXArray?) {
-        let B = inputIds.count
         let T = inputIds.first?.count ?? 0
         let startPos = cache?.seenTokens ?? 0
         let endPos = startPos + T
