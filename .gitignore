@@ -1,6 +1,7 @@
 .DS_Store
 .build/
 .swiftpm/
+.spm-packages/
 DerivedData/
 build/
 *.xcodeproj/project.xcworkspace/

@@ -337,13 +337,13 @@ public final class Qwen4PLETableReader: @unchecked Sendable {
         var rawAll = [UInt8](repeating: 0, count: uniq.count * rb)
         let ioErrorBox = OSAllocatedUnfairLock(initialState: Error?.none)
 
-        rawAll.withUnsafeMutableBytes { rawPtr in
+        rawAll.withUnsafeMutableBytes { (rawPtr: UnsafeMutableRawBufferPointer) in
             let baseAddr = UInt(bitPattern: rawPtr.baseAddress!)
             DispatchQueue.concurrentPerform(iterations: uniq.count) { ui in
                 let row = Int(uniq[ui])
                 let shard = row / rowsPerShard
                 let local = row % rowsPerShard
-                let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + ui * rb)!
+                let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + UInt(ui * rb))!
                 do {
                     try Qwen4POSIX.preadExact(
                         fd: shardFds[shard],
@@ -432,7 +432,7 @@ public final class Qwen4PLETableReader: @unchecked Sendable {
             let rb = em.row_bytes ?? 0
             if let pinned = pinnedRaw[kb] {
                 var buf = [UInt8](repeating: 0, count: pairs.count * rb)
-                pinned.withUnsafeBytes { pRaw in
+                pinned.withUnsafeBytes { (pRaw: UnsafeRawBufferPointer) in
                     for (idx, pair) in pairs.enumerated() {
                         let sOff = pair.loc * rb
                         let dOff = idx * rb
@@ -463,12 +463,12 @@ public final class Qwen4PLETableReader: @unchecked Sendable {
             var coldSlab = [UInt8](repeating: 0, count: totalColdBytes)
             let ioErrorBox = OSAllocatedUnfairLock(initialState: Error?.none)
             let fd = binFd
-            coldSlab.withUnsafeMutableBytes { slabPtr in
+            coldSlab.withUnsafeMutableBytes { (slabPtr: UnsafeMutableRawBufferPointer) in
                 let baseAddr = UInt(bitPattern: slabPtr.baseAddress!)
                 if coldReqs.count > 1 {
                     DispatchQueue.concurrentPerform(iterations: coldReqs.count) { ri in
                         let req = coldReqs[ri]
-                        let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + req.bufOffset)!
+                        let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + UInt(req.bufOffset))!
                         do {
                             try Qwen4POSIX.preadExact(fd: fd, into: dst, count: req.rowBytes, offset: req.fileOffset)
                         } catch {
@@ -477,7 +477,7 @@ public final class Qwen4PLETableReader: @unchecked Sendable {
                     }
                 } else {
                     let req = coldReqs[0]
-                    let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + req.bufOffset)!
+                    let dst = UnsafeMutableRawPointer(bitPattern: baseAddr + UInt(req.bufOffset))!
                     do {
                         try Qwen4POSIX.preadExact(fd: fd, into: dst, count: req.rowBytes, offset: req.fileOffset)
                     } catch {
@@ -495,10 +495,13 @@ public final class Qwen4PLETableReader: @unchecked Sendable {
             }
         }
 
+        let finalRamHits = localRamHits
+        let finalDiskReads = coldReqs.count
+        let finalDiskBytes = totalColdBytes
         statsLock.withLock {
-            $0.ramHits += localRamHits
-            $0.diskReads += coldReqs.count
-            $0.diskBytes += totalColdBytes
+            $0.ramHits += finalRamHits
+            $0.diskReads += finalDiskReads
+            $0.diskBytes += finalDiskBytes
         }
 
         // Decode each bucket and apply inverse FWHT * s_in

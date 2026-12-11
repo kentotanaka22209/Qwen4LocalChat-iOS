@@ -488,12 +488,12 @@ final class Qwen4RuntimeTests: XCTestCase {
 
             lt["exp.gu.rtr2.codes"] = MLXArray.zeros([2, 2 * inter, guWpr], dtype: .int32)
             lt["exp.gu.rtr2.scales"] = MLXArray.ones([2, 2 * inter], dtype: .float16) * 0.02
-            lt["exp.gu.rtr2.s_out_bits"] = MLXArray(repeating: UInt8(0xFF), [2, (2 * inter) / 8])
+            lt["exp.gu.rtr2.s_out_bits"] = MLXArray([UInt8](repeating: 0xFF, count: 2 * ((2 * inter) / 8)), [2, (2 * inter) / 8])
 
             lt["exp.dn.rtr2.codes"] = MLXArray.zeros([2, H, dnWpr], dtype: .int32)
             lt["exp.dn.rtr2.scales"] = MLXArray.ones([2, H], dtype: .float16) * 0.02
-            lt["exp.dn.rtr2.s_in_bits"] = MLXArray(repeating: UInt8(0xFF), [2, inter / 8])
-            lt["exp.dn.rtr2.s_out_bits"] = MLXArray(repeating: UInt8(0xFF), [2, H / 8])
+            lt["exp.dn.rtr2.s_in_bits"] = MLXArray([UInt8](repeating: 0xFF, count: 2 * (inter / 8)), [2, inter / 8])
+            lt["exp.dn.rtr2.s_out_bits"] = MLXArray([UInt8](repeating: 0xFF, count: 2 * (H / 8)), [2, H / 8])
 
             try MLX.save(arrays: lt, url: dir.appending(path: String(format: "layer_%02d_packed.safetensors", li)))
 

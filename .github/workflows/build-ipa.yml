@@ -30,9 +30,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            .build
+            .spm-packages
             ~/Library/Caches/org.swift.swiftpm
-            ~/Library/org.swift.swiftpm
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-spm-
@@ -42,7 +41,8 @@ jobs:
           set -o pipefail
           xcodebuild test \
             -scheme LookAtMyQuantQwen4-Package \
-            -destination 'platform=macOS' \
+            -destination 'platform=macOS,arch=arm64' \
+            -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/.spm-packages" \
             -derivedDataPath "$RUNNER_TEMP/DerivedDataTests" \
             | xcbeautify
 
@@ -61,6 +61,7 @@ jobs:
             -scheme Qwen4LocalChat \
             -configuration Release \
             -destination 'generic/platform=iOS' \
+            -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/.spm-packages" \
             -derivedDataPath "$RUNNER_TEMP/DerivedDataIOS" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
