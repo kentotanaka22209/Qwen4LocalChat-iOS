@@ -1,0 +1,135 @@
+name: Build iOS & iPadOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Test Runtime & Build Universal IPA
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Run LookAtMyQuantQwen4 runtime unit tests (macOS)
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme LookAtMyQuantQwen4-Package \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedDataTests" \
+            | xcbeautify
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Build Universal iOS & iPadOS App (Release, Unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Qwen4LocalChat.xcodeproj \
+            -scheme Qwen4LocalChat \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedDataIOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            | xcbeautify
+
+      - name: Embed memory entitlements & package IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/DerivedDataIOS/Build/Products/Release-iphoneos/Qwen4LocalChat.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: Built app bundle not found at $APP_PATH"
+            find "$RUNNER_TEMP/DerivedDataIOS" -name "*.app" -maxdepth 6
+            exit 1
+          fi
+
+          echo "=== Contents of Qwen4LocalChat.app ==="
+          ls -la "$APP_PATH"
+
+          # Ad-hoc sign with Qwen4LocalChat.entitlements so increased-memory-limit (~3.5 GB+ RAM)
+          # is preserved in Mach-O for SideStore / AltStore / Sideloadly / TrollStore.
+          codesign --force --sign - \
+            --entitlements App/Qwen4LocalChat.entitlements \
+            --timestamp=none \
+            "$APP_PATH"
+
+          echo "=== Verified embedded entitlements ==="
+          codesign -d --entitlements :- "$APP_PATH" || true
+
+          rm -rf build_ipa Payload Qwen4LocalChat-unsigned.ipa
+          mkdir -p build_ipa/Payload
+          cp -R "$APP_PATH" build_ipa/Payload/Qwen4LocalChat.app
+          (
+            cd build_ipa
+            ditto -c -k --sequesterRsrc --keepParent Payload ../Qwen4LocalChat-unsigned.ipa
+          )
+          ls -lh Qwen4LocalChat-unsigned.ipa
+          shasum -a 256 Qwen4LocalChat-unsigned.ipa > Qwen4LocalChat-unsigned.ipa.sha256
+          cat Qwen4LocalChat-unsigned.ipa.sha256
+
+      - name: Upload IPA to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qwen4LocalChat-iOS-iPadOS-IPA
+          path: |
+            Qwen4LocalChat-unsigned.ipa
+            Qwen4LocalChat-unsigned.ipa.sha256
+          retention-days: 90
+
+      - name: Publish / Update Latest GitHub Release with IPA
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          TITLE="Qwen4-35B-A3B Local Chat for iOS & iPadOS ($TAG)"
+          NOTES=$(cat <<'EOF'
+          Universal **iOS 18+ / iPadOS 18+** local AI chat app and `mlx-swift` + Metal runtime for [`shinmegamiboson/Qwen4-35B-A3B-LookAtMyQuant-3.5-10.6GB`](https://huggingface.co/shinmegamiboson/Qwen4-35B-A3B-LookAtMyQuant-3.5-10.6GB) (`qwen4-packed-1-split`, **3.5 GB peak RAM + 10.6 GB flash split**).
+
+          ### Sideloading (`Qwen4LocalChat-unsigned.ipa`)
+          - Sideload with **AltStore**, **SideStore**, **Sideloadly**, or **Feather / TrollStore**.
+          - Embedded entitlements include `com.apple.developer.kernel.increased-memory-limit` and `com.apple.developer.kernel.extended-virtual-addressing` (required for ~3.5 GB physical memory footprint on 8 GB+ iPhone & iPad devices).
+          - After launching the app, download the model weights inside the app (HTTP Range resume supported) or select a pre-downloaded folder via the iOS/iPadOS **Files** app / external USB-C SSD / Finder File Sharing.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Qwen4LocalChat-unsigned.ipa Qwen4LocalChat-unsigned.ipa.sha256 --clobber
+          else
+            gh release create "$TAG" Qwen4LocalChat-unsigned.ipa Qwen4LocalChat-unsigned.ipa.sha256 \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi
