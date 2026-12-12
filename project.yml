@@ -24,6 +24,9 @@ targets:
       path: App/Info.plist
     entitlements:
       path: App/Qwen4LocalChat.entitlements
+      properties:
+        com.apple.developer.kernel.increased-memory-limit: true
+        com.apple.developer.kernel.extended-virtual-addressing: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kentotanaka.qwen4localchat

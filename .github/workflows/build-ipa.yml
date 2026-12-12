@@ -89,7 +89,9 @@ jobs:
             "$APP_PATH"
 
           echo "=== Verified embedded entitlements ==="
-          codesign -d --entitlements :- "$APP_PATH" || true
+          ENT_XML=$(codesign -d --entitlements - --xml "$APP_PATH")
+          echo "$ENT_XML"
+          echo "$ENT_XML" | grep -q "com.apple.developer.kernel.increased-memory-limit"
 
           rm -rf build_ipa Payload Qwen4LocalChat-unsigned.ipa
           mkdir -p build_ipa/Payload
