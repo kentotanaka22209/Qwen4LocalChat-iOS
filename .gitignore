@@ -9,6 +9,6 @@ build/
 *.xcworkspace/xcuserdata/
 *.ipa
 Payload/
-models/
+/models/
 *.safetensors
 *.bin
