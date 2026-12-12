@@ -3,9 +3,8 @@ import LookAtMyQuantQwen4
 import MLX
 
 // Minimal macOS CLI runner for LookAtMyQuant Qwen4-35B-A3B (`qwen4-packed-1-split`)
-@main
-struct LamqQwen4CLI {
-    static func main() throws {
+enum LamqQwen4CLI {
+    static func run() throws {
         var args = Array(CommandLine.arguments.dropFirst())
         guard !args.isEmpty else {
             print("""
@@ -101,3 +100,5 @@ struct LamqQwen4CLI {
         print(String(format: "Memory footprint: current=%.2f GB, peak=%.2f GB", stats.memoryCurrentGB, stats.memoryPeakGB))
     }
 }
+
+try LamqQwen4CLI.run()
