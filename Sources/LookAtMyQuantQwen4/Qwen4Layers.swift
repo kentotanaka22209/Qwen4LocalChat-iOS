@@ -31,16 +31,29 @@ func qwen4PadCapacity(_ arr: MLXArray, axis: Int, capacity: Int) -> MLXArray {
 func qwen4WriteRing(ring: MLXArray, raw: MLXArray, start: Int) -> MLXArray {
     let size = ring.dim(1)
     let rawLen = raw.dim(1)
+    if rawLen <= 0 || size <= 0 { return ring }
     let count = min(size, rawLen)
     let offset = (start + rawLen - count) % size
     let first = min(count, size - offset)
-    let updated = MLXArray(ring)
-    let tail = raw[0..., (rawLen - count)...]
-    updated[0..., offset ..< (offset + first)] = tail[0..., 0 ..< first]
+    let tail = raw[0..., (rawLen - count) ..< rawLen, 0...]
+    var parts: [MLXArray] = []
     if first < count {
-        updated[0..., 0 ..< (count - first)] = tail[0..., first ..< count]
+        let wrap = count - first
+        parts.append(tail[0..., first ..< count, 0...])
+        if wrap < offset {
+            parts.append(ring[0..., wrap ..< offset, 0...])
+        }
+        parts.append(tail[0..., 0 ..< first, 0...])
+    } else {
+        if offset > 0 {
+            parts.append(ring[0..., 0 ..< offset, 0...])
+        }
+        parts.append(tail[0..., 0 ..< first, 0...])
+        if offset + first < size {
+            parts.append(ring[0..., (offset + first) ..< size, 0...])
+        }
     }
-    return updated
+    return parts.count == 1 ? parts[0] : concatenated(parts, axis: 1)
 }
 
 // MARK: - Memory-Mapped Zero-Dirty-RAM Packed Token Embedding (`embed_packed.safetensors`)
