@@ -710,9 +710,10 @@ public final class PackedQwen4MoE: @unchecked Sendable {
         cfg: Qwen4Config,
         coldStore: Qwen4ColdExpertStore?
     ) throws {
+        let splitLayer = layerMeta.is_split ?? false
         self.layerIdx = layerIdx
         self.cfg = cfg
-        self.isSplit = layerMeta.is_split ?? false
+        self.isSplit = splitLayer
         self.coldStore = coldStore
         let pref = "model.language_model.layers.\(layerIdx)"
 
@@ -752,8 +753,8 @@ public final class PackedQwen4MoE: @unchecked Sendable {
 
         let guFmtArr = layerTensors["exp.gu.fmt"]!.asType(.uint8)
         let dnFmtArr = layerTensors["exp.dn.fmt"]!.asType(.uint8)
-        let guSlotKey = isSplit ? "exp.gu.hot_slot" : "exp.gu.slot"
-        let dnSlotKey = isSplit ? "exp.dn.hot_slot" : "exp.dn.slot"
+        let guSlotKey = splitLayer ? "exp.gu.hot_slot" : "exp.gu.slot"
+        let dnSlotKey = splitLayer ? "exp.dn.hot_slot" : "exp.dn.slot"
         let guSlotArr = layerTensors[guSlotKey]!.asType(.int32)
         let dnSlotArr = layerTensors[dnSlotKey]!.asType(.int32)
         eval(guFmtArr, dnFmtArr, guSlotArr, dnSlotArr)
@@ -804,7 +805,7 @@ public final class PackedQwen4MoE: @unchecked Sendable {
                 unrotated.insert(fmt)
             }
             var residentFormats: Set<String> = []
-            if isSplit {
+            if splitLayer {
                 for (e, slot) in slots.enumerated() where slot >= 0 {
                     if let f = Qwen4FormatInfo.idToFmt[fmtIds[e]] {
                         residentFormats.insert(f)
