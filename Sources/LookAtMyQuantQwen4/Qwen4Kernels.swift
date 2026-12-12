@@ -354,7 +354,7 @@ public enum Qwen4Kernels {
     // MARK: - Half-Warp Row-Trellis Metal Kernels (`rtr1..rtr4`)
 
     private static func makeHalfwarpTrellisKernel(
-        k: Int, n: Int, sg: Int = 16, rps: Int = 4
+        k: Int, n: Int, sg: Int = 4, rps: Int = 4
     ) -> MLXFast.MLXFastKernel {
         let key = TrellisKey(kind: 0, k: k, n: n, tBlk: 1)
         if let hit = trellisCache.withLock({ $0[key] }) { return hit }
@@ -472,7 +472,7 @@ public enum Qwen4Kernels {
     }
 
     private static func makeHalfwarpTrellisDenseBtKernel(
-        k: Int, n: Int, tBlk: Int, sg: Int = 16
+        k: Int, n: Int, tBlk: Int, sg: Int = 4
     ) -> MLXFast.MLXFastKernel {
         let key = TrellisKey(kind: 1, k: k, n: n, tBlk: tBlk)
         if let hit = trellisCache.withLock({ $0[key] }) { return hit }
@@ -569,19 +569,19 @@ public enum Qwen4Kernels {
 
     public static func trellisMatvec(
         xRot: MLXArray, codes: MLXArray, scalesF16: MLXArray, lutF16: MLXArray, expertIds: MLXArray,
-        m: Int, n: Int, fmt: String, xDiv: Int = 1, tgCount: Int = 64
+        m: Int, n: Int, fmt: String, xDiv: Int = 1, tgCount: Int = 128
     ) -> MLXArray {
         if useMetalKernels, let k = Qwen4FormatInfo.uniformRtrBits(fmt), n % 128 == 0 {
             let nSlots = expertIds.dim(0)
             let blocksPerSlot = (m + 3) / 4
             let totalBlocks = nSlots * blocksPerSlot
-            let ntg = max(1, min(tgCount, (totalBlocks + 31) / 32))
+            let ntg = max(1, min(tgCount, (totalBlocks + 7) / 8))
             let kern = makeHalfwarpTrellisKernel(k: k, n: n)
             let meta = metaU32([UInt32(m), UInt32(nSlots), UInt32(xDiv), UInt32(ntg)])
             let out = kern(
                 [xRot.asType(.float32).reshaped(-1), codes.reshaped(-1), scalesF16.asType(.float16).reshaped(-1), lutF16.asType(.float16).reshaped(-1), expertIds, meta],
-                grid: (ntg * 16 * 32, 1, 1),
-                threadGroup: (16 * 32, 1, 1),
+                grid: (ntg * 4 * 32, 1, 1),
+                threadGroup: (4 * 32, 1, 1),
                 outputShapes: [[nSlots * m]],
                 outputDTypes: [.float32]
             )[0]
@@ -595,7 +595,7 @@ public enum Qwen4Kernels {
 
     public static func trellisDenseMatmul(
         xRot: MLXArray, codes: MLXArray, scalesF16: MLXArray, lutF16: MLXArray,
-        m: Int, n: Int, fmt: String, tgCount: Int = 64
+        m: Int, n: Int, fmt: String, tgCount: Int = 128
     ) -> MLXArray {
         let x2 = xRot.asType(.float32).reshaped(-1, n)
         let T = x2.dim(0)
@@ -611,7 +611,7 @@ public enum Qwen4Kernels {
             let cFlat = codes.reshaped(-1)
             let sFlat = scalesF16.asType(.float16).reshaped(-1)
             let lFlat = lutF16.asType(.float16).reshaped(-1)
-            let ntg = max(1, min(tgCount, (m + 31) / 32))
+            let ntg = max(1, min(tgCount, (m + 7) / 8))
             let meta = metaU32([UInt32(m), UInt32(ntg)])
             var t0 = 0
             while t0 < T {
@@ -625,8 +625,8 @@ public enum Qwen4Kernels {
                     let kern = makeHalfwarpTrellisDenseBtKernel(k: k, n: n, tBlk: tb)
                     let out = kern(
                         [x2[t0 ..< (t0 + tb)].reshaped(-1), cFlat, sFlat, lFlat, meta],
-                        grid: (ntg * 16 * 32, 1, 1),
-                        threadGroup: (16 * 32, 1, 1),
+                        grid: (ntg * 4 * 32, 1, 1),
+                        threadGroup: (4 * 32, 1, 1),
                         outputShapes: [[tb * m]],
                         outputDTypes: [.float32]
                     )[0]
@@ -711,7 +711,7 @@ public enum Qwen4Kernels {
         return L
     }
 
-    private static func makeHalfwarpLMKernel(k: Int, n: Int, sg: Int = 16, rps: Int = 4) -> MLXFast.MLXFastKernel {
+    private static func makeHalfwarpLMKernel(k: Int, n: Int, sg: Int = 4, rps: Int = 4) -> MLXFast.MLXFastKernel {
         let key = LMKey(k: k, n: n, tBlk: 1)
         if let hit = lmCache.withLock({ $0[key] }) { return hit }
         precondition([4, 5, 6, 8].contains(k) && n % 128 == 0)
@@ -793,7 +793,7 @@ public enum Qwen4Kernels {
         return kern
     }
 
-    private static func makeHalfwarpLMDenseBtKernel(k: Int, n: Int, tBlk: Int, sg: Int = 16) -> MLXFast.MLXFastKernel {
+    private static func makeHalfwarpLMDenseBtKernel(k: Int, n: Int, tBlk: Int, sg: Int = 4) -> MLXFast.MLXFastKernel {
         let key = LMKey(k: k, n: n, tBlk: tBlk)
         if let hit = lmCache.withLock({ $0[key] }) { return hit }
         precondition([4, 5, 6, 8].contains(k) && n % 128 == 0)
@@ -865,20 +865,20 @@ public enum Qwen4Kernels {
 
     public static func lmMatvec(
         xRot: MLXArray, codes: MLXArray, scalesF16: MLXArray, levelsF32: MLXArray,
-        m: Int, n: Int, k: Int, tgCount: Int = 64
+        m: Int, n: Int, k: Int, tgCount: Int = 128
     ) -> MLXArray {
         let x2 = xRot.asType(.float32).reshaped(-1, n)
         if useMetalKernels && n % 128 == 0 {
             let nSlots = x2.dim(0)
             let blocksPerSlot = (m + 3) / 4
             let totalBlocks = nSlots * blocksPerSlot
-            let ntg = max(1, min(tgCount, (totalBlocks + 31) / 32))
+            let ntg = max(1, min(tgCount, (totalBlocks + 7) / 8))
             let kern = makeHalfwarpLMKernel(k: k, n: n)
             let meta = metaU32([UInt32(m), UInt32(nSlots), UInt32(ntg)])
             let out = kern(
                 [x2.reshaped(-1), codes.reshaped(-1), scalesF16.asType(.float16).reshaped(-1), levelsF32.asType(.float32).reshaped(-1), meta],
-                grid: (ntg * 16 * 32, 1, 1),
-                threadGroup: (16 * 32, 1, 1),
+                grid: (ntg * 4 * 32, 1, 1),
+                threadGroup: (4 * 32, 1, 1),
                 outputShapes: [[nSlots * m]],
                 outputDTypes: [.float32]
             )[0]
@@ -889,7 +889,7 @@ public enum Qwen4Kernels {
 
     public static func lmDenseMatmul(
         xRot: MLXArray, codes: MLXArray, scalesF16: MLXArray, levelsF32: MLXArray,
-        m: Int, n: Int, k: Int, tgCount: Int = 64
+        m: Int, n: Int, k: Int, tgCount: Int = 128
     ) -> MLXArray {
         let x2 = xRot.asType(.float32).reshaped(-1, n)
         let T = x2.dim(0)
@@ -901,7 +901,7 @@ public enum Qwen4Kernels {
             let cFlat = codes.reshaped(-1)
             let sFlat = scalesF16.asType(.float16).reshaped(-1)
             let lFlat = levelsF32.asType(.float32).reshaped(-1)
-            let ntg = max(1, min(tgCount, (m + 31) / 32))
+            let ntg = max(1, min(tgCount, (m + 7) / 8))
             let meta = metaU32([UInt32(m), UInt32(ntg)])
             var t0 = 0
             while t0 < T {
@@ -915,8 +915,8 @@ public enum Qwen4Kernels {
                     let kern = makeHalfwarpLMDenseBtKernel(k: k, n: n, tBlk: tb)
                     let out = kern(
                         [x2[t0 ..< (t0 + tb)].reshaped(-1), cFlat, sFlat, lFlat, meta],
-                        grid: (ntg * 16 * 32, 1, 1),
-                        threadGroup: (16 * 32, 1, 1),
+                        grid: (ntg * 4 * 32, 1, 1),
+                        threadGroup: (4 * 32, 1, 1),
                         outputShapes: [[tb * m]],
                         outputDTypes: [.float32]
                     )[0]
@@ -931,7 +931,7 @@ public enum Qwen4Kernels {
 
     // MARK: - Half-Warp Native NVFP4R Kernel
 
-    private static func makeHalfwarpNvfp4Kernel(n: Int, sg: Int = 16, rps: Int = 4) -> MLXFast.MLXFastKernel {
+    private static func makeHalfwarpNvfp4Kernel(n: Int, sg: Int = 4, rps: Int = 4) -> MLXFast.MLXFastKernel {
         if let hit = nvfp4Cache.withLock({ $0[n] }) { return hit }
         precondition(n % 128 == 0)
         let iters = n / 128
@@ -1018,7 +1018,7 @@ public enum Qwen4Kernels {
         sBlkF32: MLXArray,
         m: Int,
         n: Int,
-        tgCount: Int = 64
+        tgCount: Int = 128
     ) -> MLXArray {
         let (e2m1, e4m3, _) = nvfp4Tables()
         let xr = block16RhtIn(x.reshaped(-1, n), signs16F32: sBlkF32)
@@ -1026,7 +1026,7 @@ public enum Qwen4Kernels {
         if useMetalKernels && n % 128 == 0 && T <= 8 {
             let zeroEids = MLXArray([UInt32](repeating: 0, count: T))
             let totalBlocks = T * ((m + 3) / 4)
-            let ntg = max(1, min(tgCount, (totalBlocks + 31) / 32))
+            let ntg = max(1, min(tgCount, (totalBlocks + 7) / 8))
             let kern = makeHalfwarpNvfp4Kernel(n: n)
             let meta = metaU32([UInt32(m), UInt32(T), 1, UInt32(ntg)])
             let out = kern(
@@ -1040,8 +1040,8 @@ public enum Qwen4Kernels {
                     zeroEids,
                     meta,
                 ],
-                grid: (ntg * 16 * 32, 1, 1),
-                threadGroup: (16 * 32, 1, 1),
+                grid: (ntg * 4 * 32, 1, 1),
+                threadGroup: (4 * 32, 1, 1),
                 outputShapes: [[T * m]],
                 outputDTypes: [.float32]
             )[0]

@@ -34,7 +34,7 @@ final class Qwen4RuntimeTests: XCTestCase {
             let nLv = 1 << bits
             let levels = MLXArray((0 ..< nLv).map { Float($0) / Float(nLv) - 0.5 })
 
-            for tCount in [1, 5] {
+            for tCount in [1, 5, 8] {
                 let x = MLXArray((0 ..< (tCount * n)).map { Float(($0 % 17) - 8) * 0.125 }, [tCount, n])
 
                 Qwen4Kernels.forceReferenceFallback = false
@@ -60,7 +60,7 @@ final class Qwen4RuntimeTests: XCTestCase {
             let words = (0 ..< (m * wpr)).map { Int32(bitPattern: UInt32(($0 * 2654435761) & 0xFFFF_FFFF)) }
             let codes = MLXArray(words, [m, wpr])
 
-            for tCount in [1, 4] {
+            for tCount in [1, 4, 8] {
                 let x = MLXArray((0 ..< (tCount * n)).map { Float(($0 % 23) - 11) * 0.1 }, [tCount, n])
                 Qwen4Kernels.forceReferenceFallback = false
                 let yFast = Qwen4Kernels.trellisDenseMatmul(xRot: x, codes: codes, scalesF16: scales, lutF16: lut, m: m, n: n, fmt: fmt)
