@@ -318,10 +318,11 @@ final class Qwen4RuntimeTests: XCTestCase {
         try configJSON.data(using: .utf8)!.write(to: dir.appending(path: "config.json"))
 
         // LUTs
-        let luts: [String: MLXArray] = [
-            "lm8": MLXArray((0 ..< 256).map { (Float($0) - 128.0) * 0.01 }),
-            "rtr2": MLXArray((0 ..< 4096).map { Float(($0 % 32) - 16) * 0.02 }),
-        ]
+        let lm8Lut: [Float] = (0 ..< 256).map { (Float($0) - 128.0) * 0.01 }
+        let rtr2Lut: [Float] = (0 ..< 4096).map { Float(($0 % 32) - 16) * 0.02 }
+        var luts: [String: MLXArray] = [:]
+        luts["lm8"] = MLXArray(lm8Lut)
+        luts["rtr2"] = MLXArray(rtr2Lut)
         try MLX.save(arrays: luts, url: dir.appending(path: "luts.safetensors"))
 
         // Embed & Head (2 buckets: b0 fp16 4 rows, b1 lm8 60 rows)
@@ -337,16 +338,24 @@ final class Qwen4RuntimeTests: XCTestCase {
         try tableMetaJSON.data(using: .utf8)!.write(to: dir.appending(path: "embed_meta.json"))
         try tableMetaJSON.data(using: .utf8)!.write(to: dir.appending(path: "head_meta.json"))
 
-        let tableArrays: [String: MLXArray] = [
-            "row_to_bucket": MLXArray((0 ..< V).map { $0 < 4 ? UInt8(0) : UInt8(1) }),
-            "row_to_local": MLXArray((0 ..< V).map { $0 < 4 ? Int32($0) : Int32($0 - 4) }),
-            "b0.rows": MLXArray([Int32(0), 1, 2, 3]),
-            "b0.dense": MLXArray((0 ..< (4 * H)).map { Float16(Float(($0 % 11) - 5) * 0.02) }, [4, H]),
-            "b1.rows": MLXArray((4 ..< V).map(Int32.init)),
-            "b1.codes": MLXArray((0 ..< (60 * H)).map { UInt8(($0 * 17) & 0xFF) }, [60, H]),
-            "b1.scales": MLXArray((0 ..< 60).map { _ in Float16(0.05) }),
-            "b1.s_in": MLXArray((0 ..< H).map { $0 % 2 == 0 ? Int8(1) : Int8(-1) }),
-        ]
+        let rowToBucket: [UInt8] = (0 ..< V).map { $0 < 4 ? UInt8(0) : UInt8(1) }
+        let rowToLocal: [Int32] = (0 ..< V).map { $0 < 4 ? Int32($0) : Int32($0 - 4) }
+        let b0Rows: [Int32] = [0, 1, 2, 3]
+        let b0Dense: [Float16] = (0 ..< (4 * H)).map { Float16(Float(($0 % 11) - 5) * 0.02) }
+        let b1Rows: [Int32] = (4 ..< V).map { Int32($0) }
+        let b1Codes: [UInt8] = (0 ..< (60 * H)).map { UInt8(($0 * 17) & 0xFF) }
+        let b1Scales: [Float16] = [Float16](repeating: Float16(0.05), count: 60)
+        let b1SIn: [Int8] = (0 ..< H).map { $0 % 2 == 0 ? Int8(1) : Int8(-1) }
+
+        var tableArrays: [String: MLXArray] = [:]
+        tableArrays["row_to_bucket"] = MLXArray(rowToBucket)
+        tableArrays["row_to_local"] = MLXArray(rowToLocal)
+        tableArrays["b0.rows"] = MLXArray(b0Rows)
+        tableArrays["b0.dense"] = MLXArray(b0Dense, [4, H])
+        tableArrays["b1.rows"] = MLXArray(b1Rows)
+        tableArrays["b1.codes"] = MLXArray(b1Codes, [60, H])
+        tableArrays["b1.scales"] = MLXArray(b1Scales)
+        tableArrays["b1.s_in"] = MLXArray(b1SIn)
         try MLX.save(arrays: tableArrays, url: dir.appending(path: "embed_packed.safetensors"))
         try MLX.save(arrays: tableArrays, url: dir.appending(path: "head_packed.safetensors"))
 
@@ -384,11 +393,10 @@ final class Qwen4RuntimeTests: XCTestCase {
         try pleBin.write(to: dir.appending(path: "ple_ngram.bin"))
 
         // Steering weights
-        var steering: [String: MLXArray] = [
-            "model.language_model.hyper_connection_mixer.hc_norm.weight": MLXArray.zeros([hc * H], dtype: .float16),
-            "model.language_model.hyper_connection_mixer.input_mix_weight_down.weight": MLXArray.zeros([hcLow, hc * H], dtype: .float16),
-            "model.language_model.hyper_connection_mixer.input_mix_weight_up.weight": MLXArray.zeros([hc * H, hcLow], dtype: .float16),
-        ]
+        var steering: [String: MLXArray] = [:]
+        steering["model.language_model.hyper_connection_mixer.hc_norm.weight"] = MLXArray.zeros([hc * H], dtype: .float16)
+        steering["model.language_model.hyper_connection_mixer.input_mix_weight_down.weight"] = MLXArray.zeros([hcLow, hc * H], dtype: .float16)
+        steering["model.language_model.hyper_connection_mixer.input_mix_weight_up.weight"] = MLXArray.zeros([hc * H, hcLow], dtype: .float16)
 
         for li in 0 ..< 2 {
             let p = "model.language_model.layers.\(li)"
